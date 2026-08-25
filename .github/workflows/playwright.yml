@@ -10,20 +10,99 @@ jobs:
     test:
         runs-on: ubuntu-latest
 
+        services:
+            mongodb:
+                image: mongo:6
+                ports:
+                    - 27017:27017
+
         steps:
             - name: Checkout Playwright tests
               uses: actions/checkout@v4
+
+            - name: Checkout React frontend
+              uses: actions/checkout@v4
+              with:
+                  repository: omidshabgard/se_project_react
+                  path: frontend
+
+            - name: Checkout Express backend
+              uses: actions/checkout@v4
+              with:
+                  repository: omidshabgard/se_project_express
+                  path: backend
 
             - name: Setup Node.js
               uses: actions/setup-node@v4
               with:
                   node-version: 20
 
-            - name: Install dependencies
+            - name: Install Playwright dependencies
               run: npm ci
 
             - name: Install Playwright Chromium
               run: npx playwright install --with-deps chromium
 
-            - name: Run Playwright tests
+            - name: Install backend dependencies
+              working-directory: backend
+              run: npm ci
+
+            - name: Install frontend dependencies
+              working-directory: frontend
+              run: npm ci
+
+            - name: Use local API in frontend
+              run: |
+                  sed -i "s#https://api.lovese.jumpingcrab.com#http://localhost:3001#g" frontend/src/utils/constants.js
+
+            - name: Start backend
+              working-directory: backend
+              run: |
+                  npm start > backend.log 2>&1 &
+                  sleep 5
+
+            - name: Seed test user and item
+              run: |
+                  curl -X POST http://localhost:3001/signup \
+                    -H "Content-Type: application/json" \
+                    -d '{
+                      "name":"Omid Test",
+                      "avatar":"https://images.unsplash.com/photo-1518770660439-4636190af475",
+                      "email":"omidtest@example.com",
+                      "password":"Test1234"
+                    }' || true
+
+                  LOGIN_RESPONSE=$(curl -s -X POST http://localhost:3001/signin \
+                    -H "Content-Type: application/json" \
+                    -d '{
+                      "email":"omidtest@example.com",
+                      "password":"Test1234"
+                    }')
+
+                  TOKEN=$(node -e "const d=JSON.parse(process.argv[1]); console.log(d.token)" "$LOGIN_RESPONSE")
+
+                  curl -X POST http://localhost:3001/items \
+                    -H "Content-Type: application/json" \
+                    -H "Authorization: Bearer $TOKEN" \
+                    -d '{
+                      "name":"Blue T-Shirt",
+                      "weather":"hot",
+                      "imageUrl":"https://images.unsplash.com/photo-1521572163474-6864f9cf17ab"
+                    }'
+
+            - name: Start React frontend
+              working-directory: frontend
+              run: |
+                  npx vite --host 0.0.0.0 --port 3000 > frontend.log 2>&1 &
+                  sleep 5
+
+            - name: Run WTWR Playwright tests
               run: npx playwright test tests/wtwr
+
+            - name: Upload Playwright report
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: playwright-report
+                  path: playwright-report/
+                  retention-days: 14
